@@ -54,6 +54,7 @@ final.
 | `dk` | z17 | Danmarks Højdemodel terrain, 1 m raster (EPSG:25832) |
 | `se` | z16 | Lantmäteriet Markhöjdmodell, 1 m raster (EPSG:3006, whose N,E axis order needs the axisswap) |
 | `gedtm30` | z13 | GEDTM30, 30 m, Europe |
+| `ocean` | z10 | 0 m over the oceans, nodata on land: the OSM water polygons grown two pixels inland, by [`scripts/build-ocean.sh`](scripts/build-ocean.sh) |
 
 ## Running
 
