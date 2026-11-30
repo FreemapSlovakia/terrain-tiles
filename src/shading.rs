@@ -340,7 +340,8 @@ impl Shading {
 
     pub fn render(&self, heights: &[f32], w: &TileWindow) -> Planes {
         // Terrain gradient in m/m by Horn's method, NaN where the centre has no
-        // data or a neighbour has none; NaN shades as flat ground.
+        // data or a neighbour has none. A NaN neighbour shades as flat ground; a
+        // pixel without data of its own is painted as background at the end.
         let mut gx = vec![0.0f32; N];
         let mut gy = vec![0.0f32; N];
         let (b, size) = (w.buffer, w.size());
@@ -489,6 +490,16 @@ impl Shading {
         };
 
         for i in 0..N {
+            // A pixel no source covers is the background: the sea has data
+            // (`ocean`), so what is left is land nothing describes.
+            if heights[(i / TILE + b) * size + i % TILE + b].is_nan() {
+                out.r[i] = bg[0] * bg[3];
+                out.g[i] = bg[1] * bg[3];
+                out.b[i] = bg[2] * bg[3];
+                out.a[i] = bg[3];
+                continue;
+            }
+
             let fg_a = 1.0 - ap[i].clamp(0.0, 1.0);
             let inv = if sa[i] == 0.0 { 0.0 } else { 1.0 / sa[i] };
             let under = bg[3] * (1.0 - fg_a);
@@ -1002,6 +1013,11 @@ mod tests {
                 }
 
                 px[3] = fg_a + bg[3] * (1.0 - fg_a);
+
+                if is_nan {
+                    px = [bg[0] * bg[3], bg[1] * bg[3], bg[2] * bg[3], bg[3]];
+                }
+
                 out.push(px);
             }
         }
