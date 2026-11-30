@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Builds the `water` source: OSM water areas that no DTM covers, each at one
-# flat level, the 10th percentile of the heights on its shore. Ranked below
-# every DTM, so only their gaps take it. Reads the pyramid's z11 mosaic, so
-# run it once the pyramid indexes every DTM and not yet `water` itself.
+# flat level: the median of the DTM cells on the water where there are 20 or
+# more, else the 10th percentile of its shore. Ranked below every DTM, so only
+# their gaps take it. Reads the pyramid's z11 mosaic, so run it once the
+# pyramid indexes every DTM and not yet `water` itself.
 #
 #   build-water.sh OUT_DIR WATER.gpkg LIMIT.geojson Z11.gti.gpkg OCEAN.tif GEDTM30.tif
 #
@@ -11,7 +12,7 @@
 # WATER.gpkg, from the outdoor map's database on fm5:
 #
 #   ogr2ogr -f GPKG water.gpkg PG:"host=localhost dbname=freemap user=freemap" -nln water \
-#     -sql "SELECT osm_id, geometry FROM osm_waterareas WHERE type IN
+#     -sql "SELECT osm_id, type, water, geometry FROM osm_waterareas WHERE type IN
 #       ('water', 'reservoir', 'basin', 'riverbank') AND area >= 20000
 #       AND NOT coalesce(intermittent, false) AND NOT coalesce(seasonal, false)"
 
@@ -41,10 +42,10 @@ bounds = (gt[0], gt[3] + gt[5] * ny, gt[0] + gt[1] * nx, gt[3])
 inside_ds = gdal.Rasterize(dst + '.limit.tif', limit, burnValues=[1], outputBounds=bounds,
                            width=nx, height=ny, outputType=gdal.GDT_Byte,
                            creationOptions=['TILED=YES', 'COMPRESS=ZSTD', 'BIGTIFF=YES'])
+sea_nd = -2147483648
 sea_ds = gdal.Warp('', ocean, format='VRT', dstSRS='EPSG:3857', resampleAlg='near',
-                   outputBounds=bounds, width=nx, height=ny)
+                   outputBounds=bounds, width=nx, height=ny, srcNodata=sea_nd, dstNodata=sea_nd)
 inside, sea = inside_ds.GetRasterBand(1), sea_ds.GetRasterBand(1)
-sea_nd = sea.GetNoDataValue()
 out = gdal.GetDriverByName('GTiff').Create(dst, nx, ny, 1, gdal.GDT_Byte,
                                            ['TILED=YES', 'COMPRESS=ZSTD', 'BIGTIFF=YES', 'SPARSE_OK=TRUE'])
 out.SetGeoTransform(gt)
@@ -52,7 +53,7 @@ out.SetProjection(src.GetProjection())
 ob = out.GetRasterBand(1)
 ob.SetNoDataValue(0)
 band = src.GetRasterBand(1)
-step = 1024
+step = 256  # rows per strip, each the mosaic's full width
 for y in range(0, ny, step):
     h = min(step, ny - y)
     gap = ((band.ReadAsArray(0, y, nx, h) == 0)
@@ -60,11 +61,12 @@ for y in range(0, ny, step):
            & (inside.ReadAsArray(0, y, nx, h) == 1))
     if gap.any():
         ob.WriteArray(gap.astype(np.uint8), 0, y)
-    if y // step % 10 == 0:
+    if y // step % 40 == 0:
         print(f'gaps: row {y}/{ny}', flush=True)
 EOF
 
 echo "$(date -Is) polygonizing the gaps"
+rm -f "$work/gaps.gpkg"
 gdal_polygonize.py -q -8 "$work/gaps.tif" -f GPKG "$work/gaps.gpkg" gaps
 
 echo "$(date -Is) levels of the water areas the gaps touch"
@@ -87,8 +89,17 @@ for g in gl:
     geom = g.GetGeometryRef()
     wl.SetSpatialFilter(geom)
     for w in wl:
-        if w.GetFID() not in touched and w.GetGeometryRef().Intersects(geom):
-            touched[w.GetFID()] = w.GetGeometryRef().Clone()
+        if w.GetFID() in touched:
+            continue
+        try:
+            wg = w.GetGeometryRef().MakeValid()
+            if not wg.Intersects(geom):
+                continue
+        except RuntimeError as e:
+            print(f'levels: skipped {w.GetFID()}, {e}', flush=True)
+            continue
+        river = w.GetField('type') == 'riverbank' or w.GetField('water') in ('river', 'canal', 'stream')
+        touched[w.GetFID()] = (wg.Clone(), river)
 wl.SetSpatialFilter(None)
 print(f'levels: {len(touched)} water areas touch a gap', flush=True)
 
@@ -98,11 +109,17 @@ ods = ogr.GetDriverByName('GPKG').CreateDataSource(dst)
 ol = ods.CreateLayer('levels', srs, ogr.wkbMultiPolygon)
 ol.CreateField(ogr.FieldDefn('level', ogr.OFTReal))
 ol.CreateField(ogr.FieldDefn('raw', ogr.OFTInteger))
+ol.CreateField(ogr.FieldDefn('area', ogr.OFTReal))
 ods.StartTransaction()
 kept = skipped = 0
-for fid, geom in touched.items():
-    # The shore: a ring three cells wide just outside the water.
-    ring = geom.Buffer(3 * px).Difference(geom)
+for fid, (geom, river) in touched.items():
+    # The shore: a ring one cell wide just outside the water.
+    try:
+        ring = geom.Buffer(px).Difference(geom)
+    except RuntimeError as e:
+        print(f'levels: skipped {fid}, {e}', flush=True)
+        skipped += 1
+        continue
     x0, x1, y0, y1 = ring.GetEnvelope()
     c0, c1 = max(0, int((x0 - gt[0]) / px)), min(src.RasterXSize, int((x1 - gt[0]) / px) + 1)
     r0, r1 = max(0, int((gt[3] - y1) / px)), min(src.RasterYSize, int((gt[3] - y0) / px) + 1)
@@ -131,12 +148,14 @@ for fid, geom in touched.items():
         lo, hi = np.percentile(inner, [25, 75])
         level = float(np.median(inner))
     elif shore.size >= 3:
+        # A lake's banks rise from it, so only a river's spread counts below.
         lo, hi = np.percentile(shore, [10, 90])
         level = float(lo)
+        hi = hi if river else lo
     else:
         skipped += 1
         continue
-    # A level varying that much is a river, which one flat level would step.
+    # A level varying that much slopes, which one flat level would step.
     if hi - lo > 5.0:
         print(f'levels: skipped {fid}, {lo:.1f}..{hi:.1f} m', flush=True)
         skipped += 1
@@ -145,6 +164,7 @@ for fid, geom in touched.items():
     o.SetGeometry(ogr.ForceToMultiPolygon(geom))
     o.SetField('level', level)
     o.SetField('raw', int(round(level * 500)))
+    o.SetField('area', geom.GetArea())
     ol.CreateFeature(o)
     kept += 1
 ods.CommitTransaction()
@@ -176,7 +196,9 @@ EOF
 echo "$(date -Is) rasterising water.tif at z13"
 IFS=, read -r w s e n <<< "$merc"
 px13=$(python3 -c "print(2 * 20037508.342789244 / 256 / 2**13)")
-gdal_rasterize -l levels -a raw -init -2147483648 -a_nodata -2147483648 -ot Int32 \
+# Largest first, so a smaller area inside or over another keeps its own level.
+burn="SELECT * FROM levels ORDER BY area DESC"
+gdal_rasterize -sql "$burn" -a raw -init -2147483648 -a_nodata -2147483648 -ot Int32 \
   -a_srs EPSG:3857 -te "$w" "$s" "$e" "$n" -tr "$px13" "$px13" "${co[@]}" \
   --config GDAL_CACHEMAX 4096 "$work/levels.gpkg" "$out/water.tmp.tif"
 gdal_edit.py -scale 0.002 -offset 0 "$out/water.tmp.tif"
@@ -190,7 +212,7 @@ echo "$(date -Is) rasterising water-4326.tif"
 IFS=, read -r w s e n <<< "$geo"
 # gdal_rasterize does not reproject, so the levels go to EPSG:4326 first.
 ogr2ogr -overwrite -t_srs EPSG:4326 "$work/levels-4326.gpkg" "$work/levels.gpkg"
-gdal_rasterize -l levels -a level -init -9999 -a_nodata -9999 -ot Float32 \
+gdal_rasterize -sql "$burn" -a level -init -9999 -a_nodata -9999 -ot Float32 \
   -a_srs EPSG:4326 -te "$w" "$s" "$e" "$n" -tr "$tr" "$tr" "${co[@]}" \
   --config GDAL_CACHEMAX 4096 "$work/levels-4326.gpkg" "$out/water-4326.tmp.tif"
 mv "$out/water-4326.tmp.tif" "$out/water-4326.tif"
