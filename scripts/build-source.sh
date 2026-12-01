@@ -100,7 +100,7 @@ EOF
     for y in $(python3 -c "import math; print(*range(math.ceil(($n - $s) / $pq)))"); do
       p="$tmp.pieces/${x}_$y.tif"
       [ -f "$p" ] && continue
-      # The piece's extent, then the sheets within 100 m of it in the source CRS.
+      # The piece's extent, then the sheets within ~100 m of it in the source CRS.
       mapfile -t args < <(python3 - "$tmp.sheets/index" "$srs" <<EOF
 import sys
 from osgeo import osr
@@ -114,8 +114,9 @@ t = osr.CoordinateTransformation(a, b)
 k = 16
 pts = [t.TransformPoint(pw + (pe - pw) * i / k, ps + (pn - ps) * j / k)[:2]
        for i in range(k + 1) for j in range(k + 1) if i in (0, k) or j in (0, k)]
-x0, x1 = min(p[0] for p in pts) - 100, max(p[0] for p in pts) + 100
-y0, y1 = min(p[1] for p in pts) - 100, max(p[1] for p in pts) + 100
+m = 0.001 if b.IsGeographic() else 100  # 100 m, in degrees for a geographic CRS
+x0, x1 = min(p[0] for p in pts) - m, max(p[0] for p in pts) + m
+y0, y1 = min(p[1] for p in pts) - m, max(p[1] for p in pts) + m
 for l in open(sys.argv[1]):
     f, fw, fs, fe, fn = l.split()
     if float(fw) < x1 and float(fe) > x0 and float(fs) < y1 and float(fn) > y0:
