@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Builds the `ocean` source: 0 m over the oceans, nodata on land, worldwide at
 # z10 in the build-source.sh format. From the OSM water polygons, the Caspian
-# left out, grown two pixels inland so it closes the gap between a DTM's edge
-# and the coastline; ranked last, it never overrides real data.
+# left out, as they are: grown inland they would eat the rim of land no DTM
+# covers. Ranked last, it never overrides real data.
 #
-#   build-sea.sh OUT.tif [WORKDIR]
+#   build-ocean.sh OUT.tif [WORKDIR]
 
 set -euo pipefail
 
@@ -13,13 +13,13 @@ work=${2:-${out%.tif}.work}
 zoom=10
 mkdir -p "$work"
 
-read -r px grow caspian < <(python3 - "$zoom" <<'EOF'
+read -r px caspian < <(python3 - "$zoom" <<'EOF'
 import math, sys
 R = 20037508.342789244
 px = 2 * R / 256 / 2 ** int(sys.argv[1])
 x = lambda lon: lon * R / 180
 y = lambda lat: math.log(math.tan(math.pi / 4 + math.radians(lat) / 2)) * R / math.pi
-print(f'{px!r} {2 * px!r} {x(46)!r},{y(36)!r},{x(55.5)!r},{y(47.5)!r}')
+print(f'{px!r} {x(46)!r},{y(36)!r},{x(55.5)!r},{y(47.5)!r}')
 EOF
 )
 R=20037508.342789244
@@ -30,17 +30,17 @@ if [ ! -f "$zip" ]; then
   mv "$zip.part" "$zip"
 fi
 
-echo "$(date -Is) $out: growing the water polygons by $grow m"
+echo "$(date -Is) $out: the water polygons without the Caspian"
 
 ogr2ogr -overwrite -f GPKG -nln sea "$work/sea.gpkg" \
   "/vsizip/$zip/water-polygons-split-3857/water_polygons.shp" \
-  -dialect SQLite -sql "SELECT ST_Buffer(geometry, $grow) AS geometry FROM water_polygons
+  -dialect SQLite -sql "SELECT geometry FROM water_polygons
     WHERE NOT MbrIntersects(geometry, BuildMbr($caspian))"
 
 echo "$(date -Is) $out: rasterising at z$zoom, px $px"
 
 tmp=${out%.tif}.tmp.tif
-gdal_rasterize -l sea -burn 0 -at -init -2147483648 -a_nodata -2147483648 -ot Int32 \
+gdal_rasterize -l sea -burn 0 -init -2147483648 -a_nodata -2147483648 -ot Int32 \
   -a_srs EPSG:3857 -te -$R -$R $R $R -tr "$px" "$px" \
   -co TILED=YES -co BLOCKXSIZE=256 -co BLOCKYSIZE=256 -co BIGTIFF=YES -co SPARSE_OK=TRUE \
   -co COMPRESS=ZSTD -co ZSTD_LEVEL=9 -co PREDICTOR=2 -co NUM_THREADS=ALL_CPUS \
