@@ -54,6 +54,7 @@ final.
 | `dk` | z17 | Danmarks Højdemodel terrain, 1 m raster (EPSG:25832) |
 | `se` | z16 | Lantmäteriet Markhöjdmodell, 1 m raster (EPSG:3006, whose N,E axis order needs the axisswap) |
 | `gedtm30` | z13 | GEDTM30, 30 m, Europe |
+| `gedtm30_z12`, `gedtm30_z11`, `gedtm30_z10` | z12, z11, z10 | GEDTM30 outside Europe in latitude bands: up to 62°, 62–77°, north of 77°. Each is a band polygon minus the Europe one, built by [`scripts/build-gedtm30.sh`](scripts/build-gedtm30.sh) with the band's zoom |
 | `ocean` | z10 | 0 m over the oceans, nodata on land: the OSM water polygons, by [`scripts/build-ocean.sh`](scripts/build-ocean.sh) |
 
 ## Running
