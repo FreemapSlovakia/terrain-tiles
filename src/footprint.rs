@@ -1,8 +1,10 @@
-//! Where a source actually has data, from its coarsest overview: a tile that
+//! Where a source actually has data, from an overview: a tile that
 //! misses it is skipped before a handle is taken.
 
 use crate::error::AppError;
 use gdal::Dataset;
+
+const MAX_CELLS: usize = 1 << 24;
 
 pub struct Footprint {
     west: f64,
@@ -11,7 +13,7 @@ pub struct Footprint {
     cell: f64,
     width: usize,
     height: usize,
-    /// Row-major; true where the overview pixel has data.
+    /// Row-major; true where any overview pixel under the cell has data.
     mask: Vec<bool>,
 }
 
@@ -25,24 +27,58 @@ impl Footprint {
             return Ok(None);
         }
 
-        let ov = band.overview(count as usize - 1)?;
-        let (width, height) = ov.size();
+        // The finest overview that fits MAX_CELLS, else the coarsest.
+        let mut ov = band.overview(count as usize - 1)?;
+
+        for i in 0..count as usize {
+            let candidate = band.overview(i)?;
+            let (w, h) = candidate.size();
+
+            if w * h <= MAX_CELLS {
+                ov = candidate;
+
+                break;
+            }
+        }
+
+        let (ov_width, ov_height) = ov.size();
         let nodata = band.no_data_value();
 
-        let data = ov
-            .read_as::<i32>((0, 0), (width, height), (width, height), None)?
-            .into_shape_and_vec()
-            .1;
+        // Too large still (a world source whose overviews stop at z8): read it in
+        // strips and OR k×k overview pixels into one cell, so memory stays bounded.
+        let k = ((ov_width * ov_height) as f64 / MAX_CELLS as f64)
+            .sqrt()
+            .ceil()
+            .max(1.0) as usize;
+        let width = ov_width.div_ceil(k);
+        let height = ov_height.div_ceil(k);
+        let mut mask = vec![false; width * height];
+        let rows = k * 256usize.div_ceil(k);
+
+        for y in (0..ov_height).step_by(rows) {
+            let h = rows.min(ov_height - y);
+
+            let data = ov
+                .read_as::<i32>((0, y as isize), (ov_width, h), (ov_width, h), None)?
+                .into_shape_and_vec()
+                .1;
+
+            for (i, &v) in data.iter().enumerate() {
+                if nodata != Some(v as f64) {
+                    mask[(y + i / ov_width) / k * width + i % ov_width / k] = true;
+                }
+            }
+        }
 
         let gt = ds.geo_transform()?;
 
         Ok(Some(Self {
             west: gt[0],
             north: gt[3],
-            cell: gt[1] * ds.raster_size().0 as f64 / width as f64,
+            cell: gt[1] * ds.raster_size().0 as f64 / ov_width as f64 * k as f64,
             width,
             height,
-            mask: data.iter().map(|&v| nodata != Some(v as f64)).collect(),
+            mask,
         }))
     }
 
