@@ -205,7 +205,7 @@ gdal_edit.py -scale 0.002 -offset 0 "$out/water.tmp.tif"
 gdaladdo -r average \
   --config COMPRESS_OVERVIEW ZSTD --config ZSTD_LEVEL_OVERVIEW 9 --config PREDICTOR_OVERVIEW 2 \
   --config BIGTIFF_OVERVIEW YES --config SPARSE_OK_OVERVIEW YES --config GDAL_CACHEMAX 4096 \
-  "$out/water.tmp.tif" 2 4 8 16 32
+  "$out/water.tmp.tif" 2 4 8 16 32 64 128 256 512 1024 2048
 mv "$out/water.tmp.tif" "$out/water.tif"
 
 echo "$(date -Is) rasterising water-4326.tif"

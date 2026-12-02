@@ -10,8 +10,8 @@ One tiled GeoTIFF per country or region:
 - EPSG:3857, on the XYZ pixel grid of its zoom (see below)
 - Int32 heights in 2 mm steps (band scale `0.002`), nodata `-2147483648`
 - ZSTD with the integer predictor
-- 256 px blocks and internal average overviews down to z8, aligned to XYZ
-  tiles, so a block is a tile
+- 256 px blocks and internal average overviews down to z2; down to z8 they
+  are aligned to XYZ tiles, so a block is a tile
 
 [`scripts/build-source.sh`](scripts/build-source.sh) builds one from a
 national DTM: it warps once, cubic, straight onto the grid, then adds the

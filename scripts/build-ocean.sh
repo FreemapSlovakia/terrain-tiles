@@ -53,7 +53,7 @@ gdaladdo -r average \
   --config COMPRESS_OVERVIEW ZSTD --config ZSTD_LEVEL_OVERVIEW 9 --config PREDICTOR_OVERVIEW 2 \
   --config BIGTIFF_OVERVIEW YES --config SPARSE_OK_OVERVIEW YES \
   --config GDAL_NUM_THREADS ALL_CPUS --config GDAL_CACHEMAX 4096 \
-  "$tmp" 2 4
+  "$tmp" 2 4 8 16 32 64 128 256
 
 # Open sea, then Bratislava and the Caspian: 0, then nodata twice.
 for p in "-20 45" "17.1 48.15" "50.5 42"; do

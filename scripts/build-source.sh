@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Warps one DTM into a source for terrain-tiles: EPSG:3857 on the XYZ pixel
 # grid of ZOOM, Int32 heights in 2 mm steps, 256 px ZSTD blocks, overviews
-# down to z8. CT_FILE holds the PROJ pipeline from SRS to EPSG:3857; the
+# down to z2. CT_FILE holds the PROJ pipeline from SRS to EPSG:3857; the
 # optional bbox (EPSG:3857 metres) limits the build. The extent is snapped
-# outward to whole z8 tiles so every overview lands on the tile grid.
+# outward to whole z8 tiles so the overviews down to z8 land on the tile grid.
 #
 #   [PIECE_ZOOM=10] build-source.sh OUT.tif SRC SRS CT_FILE ZOOM [WEST SOUTH EAST NORTH]
 
@@ -14,7 +14,9 @@ shift 5
 
 # Pilots set MIN_ZOOM higher so a small bbox is not padded to a z8 tile.
 min_zoom=${MIN_ZOOM:-8}
-levels=$((zoom - min_zoom))
+# Down to z2: a z2 tile over a source whose overviews stop at z8 averages
+# 64×64 of its tiles.
+levels=$((zoom - 2))
 tmp=${out%.tif}.tmp
 
 read -r px te < <(python3 - "$zoom" "$min_zoom" "$src" "$srs" "$ct" "$tmp" "$@" <<'EOF'
