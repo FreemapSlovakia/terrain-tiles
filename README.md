@@ -55,6 +55,7 @@ final.
 | `se` | z16 | Lantmäteriet Markhöjdmodell, 1 m raster (EPSG:3006, whose N,E axis order needs the axisswap) |
 | `gedtm30` | z13 | GEDTM30, 30 m, Europe |
 | `gedtm30_z12`, `gedtm30_z11`, `gedtm30_z10` | z12, z11, z10 | GEDTM30 outside Europe in latitude bands: up to 62°, 62–77°, north of 77°. Each is a band polygon minus the Europe one, built by [`scripts/build-gedtm30.sh`](scripts/build-gedtm30.sh) with the band's zoom |
+| `gedtm30_fill_z12`, `gedtm30_fill_z11`, `gedtm30_fill_z10` | z12, z11, z10 | Each band's gaps the ocean leaves, north of 60° S, interpolated from the band, the ocean and the hand-drawn water polygons in [`data/gedtm30-fill-water.geojson`](data/gedtm30-fill-water.geojson) at their `ele`, else 0 m, by [`scripts/build-gedtm30-fill.sh`](scripts/build-gedtm30-fill.sh) |
 | `ocean` | z10 | 0 m over the oceans, nodata on land: the OSM water polygons, by [`scripts/build-ocean.sh`](scripts/build-ocean.sh) |
 
 ## Running
