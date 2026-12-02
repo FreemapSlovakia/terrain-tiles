@@ -81,14 +81,27 @@ gdal.UseExceptions()
 src, d, srs = sys.argv[1:4]
 xml = open(src).read()
 base = os.path.dirname(os.path.abspath(src))
-files = [f if r == '0' else os.path.join(base, f)
-         for r, f in re.findall(r'<SourceFilename relativeToVRT="(\d)">([^<]+)<', xml)]
+# A sentinel masked per source with <NODATA> exists only in the mosaic VRT, so
+# reading the sheet directly would take it for terrain -- Estonia's 0 became a
+# 0 m plateau that far outranked the fallback. Re-declare it on each sheet,
+# scaled the same way the pixels are.
+files = []
+for block in re.findall(r'<(?:Complex|Simple)Source>(.*?)</(?:Complex|Simple)Source>', xml, re.S):
+    m = re.search(r'<SourceFilename relativeToVRT="(\d)">([^<]+)<', block)
+    if not m:
+        continue
+    r, f = m.groups()
+    nd = re.search(r'<NODATA>([^<]+)</NODATA>', block)
+    files.append((f if r == '0' else os.path.join(base, f),
+                  float(nd.group(1)) * 500 if nd else None))
 def sheet(i_f):
-    i, f = i_f
+    i, (f, nodata) = i_f
     out = f'{d}/{i:05d}.vrt'
     if not os.path.exists(out):
         subprocess.run(['gdal_translate', '-q', '-of', 'VRT', '-ot', 'Float32', '-scale', '0', '1', '0', '500',
-                        '-a_srs', srs, f, out], check=True)
+                        '-a_srs', srs]
+                       + ([] if nodata is None else ['-a_nodata', repr(nodata)])
+                       + [f, out], check=True)
     g = gdal.Open(f).GetGeoTransform()
     ds = gdal.Open(f)
     return f'{out} {g[0]} {g[3] + g[5] * ds.RasterYSize} {g[0] + g[1] * ds.RasterXSize} {g[3]}'
